@@ -50,12 +50,26 @@ def nodeToImage(wnode):
         temp_node = wnode.node.duplicate()
         if not is_srgb:
             temp_node.setColorSpace("RGBA", "U8", SRGB_PROFILE)
-        pixel_data = temp_node.projectionPixelData(x, y, w, h).data()
+
+        #apply group transparency or filter masks to the temp node by duplicating 
+        # those group layer nodes and adding the masks as children to the temp node
+        if parent and parent.isGroupLayer() and parent.hasMasks():
+            parent_masks= [child for child in parent.children if child.isMask() 
+                           and (child.isTransparencyMask() or child.isFilterMask())]
+            for mask in parent_masks:
+                if wnode.isPaintLayer() or wnode.isVectorLayer() or wnode.isCloneLayer():
+                    log(f"Applying transparency mask from: {mask.node.name()} to layer: {wnode.node.name()}")
+                    #add child node as mask to temp_node
+                    mask_copy = mask.node.duplicate()
+                    temp_node.addChildNode(mask_copy, None)
+                    log(f"Added mask: {mask_copy.name()} to node: {temp_node.name()}")
+
+        pixel_data = temp_node.projectionPixelData(x, y, w, h).data() #should account for child masks
         result_image = QImage(pixel_data, w, h, QImage.Format_ARGB32)
         temp_node.remove()
-        # Get and apply parent transform masks to the result image
-        # Check if the parent is a group layer and has transform masks
 
+        # Get and apply parent transform masks to the result image
+        #   Check if the parent is a group layer and has transform masks
         if parent and parent.isGroupLayer() and parent.hasTransformMasks():
             for child in parent.children:
                 if child.isTransformMask():
@@ -71,6 +85,7 @@ def nodeToImage(wnode):
                         painter.end()
                         
                         result_image = transformed # Update the result image for next transform
+        
         return result_image
         # Below: commented out code for future reference
         # Create working node
@@ -443,7 +458,7 @@ class WNode:
         path = "{}{}".format(dirPath / self.name, ".{e}")
         path = path.format(e=ext)
         is_jpg = ext in ("jpg", "jpeg")
-        if is_jpg in ("jpg", "jpeg"):
+        if is_jpg:
             img = expandAndFormat(img, is_jpg=is_jpg)
         img.save(path, quality=90 if is_jpg else -1)
 

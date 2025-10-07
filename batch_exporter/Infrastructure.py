@@ -51,22 +51,45 @@ def nodeToImage(wnode):
         if not is_srgb:
             temp_node.setColorSpace("RGBA", "U8", SRGB_PROFILE)
 
-        #apply group transparency or filter masks to the temp node by duplicating 
-        # those group layer nodes and adding the masks as children to the temp node
-        if parent and parent.isGroupLayer() and parent.hasMasks():
-            parent_masks= [child for child in parent.children if child.isMask() 
-                           and (child.isTransparencyMask() or child.isFilterMask())]
-            for mask in parent_masks:
-                if wnode.isPaintLayer() or wnode.isVectorLayer() or wnode.isCloneLayer():
-                    log(f"Applying transparency mask from: {mask.node.name()} to layer: {wnode.node.name()}")
-                    #add child node as mask to temp_node
-                    mask_copy = mask.node.duplicate()
-                    temp_node.addChildNode(mask_copy, None)
-                    log(f"Added mask: {mask_copy.name()} to node: {temp_node.name()}")
-
-        pixel_data = temp_node.projectionPixelData(x, y, w, h).data() #should account for child masks
+        # Get the base layer image first
+        pixel_data = temp_node.projectionPixelData(x, y, w, h).data()
         result_image = QImage(pixel_data, w, h, QImage.Format_ARGB32)
+        
+        # Apply parent group alpha/masks as an overlay
+        log(f"DEBUG: Checking parent masks for node: {wnode.node.name()}")
+        if parent and parent.isGroupLayer() and parent.hasMasks():
+            parent_masks = [child for child in parent.children 
+                           if child.isTransparencyMask()]
+            log(f"DEBUG: Found {len(parent_masks)} relevant masks - applying parent alpha as overlay")
+            
+            if parent_masks:
+                try:
+                    # Get the parent group's projection (which includes mask effects)
+                    parent_pixel_data = parent.node.projectionPixelData(x, y, w, h).data()
+                    parent_image = QImage(parent_pixel_data, w, h, QImage.Format_ARGB32)
+                    
+                    # Create a new image for the masked result
+                    masked_result = QImage(w, h, QImage.Format_ARGB32)
+                    masked_result.fill(QColor(0, 0, 0, 0))  # Start transparent
+                    
+                    painter = QPainter(masked_result)
+                    # Draw the original layer
+                    painter.drawImage(0, 0, result_image)
+                    
+                    # Apply the parent's alpha as a mask using DestinationIn blend mode
+                    painter.setCompositionMode(QPainter.CompositionMode_DestinationIn)
+                    painter.drawImage(0, 0, parent_image)
+                    painter.end()
+                    
+                    result_image = masked_result
+                    log(f"Successfully applied parent alpha as overlay mask")
+                    
+                except Exception as e:
+                    log(f"ERROR applying parent alpha overlay: {e}")
+                    # result_image remains as the original layer if masking fails
+            
         temp_node.remove()
+                
 
         # Get and apply parent transform masks to the result image
         #   Check if the parent is a group layer and has transform masks
@@ -275,7 +298,7 @@ class WNode:
         return self.type == "vectorlayer"
 
     def isTransparencyMask(self):
-        return self.type == "transparencyMask"
+        return self.type == "transparencymask"
 
     def isFilterMask(self):
         return self.type == "filtermask"
